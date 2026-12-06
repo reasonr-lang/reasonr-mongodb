@@ -140,7 +140,7 @@ func (c *committer) run(ctx context.Context) (port.Position, error) {
 		n := c.pos
 		pos = port.Position(n)
 		if _, err := c.coll("rt_outbox").InsertOne(ctx, bson.D{{Key: "_id", Value: n}, {Key: "tenant", Value: tenant},
-			{Key: "payload", Value: string(u.Outbox)}}); err != nil {
+			{Key: "payload", Value: string(u.Outbox)}, {Key: "at", Value: time.Now()}}); err != nil {
 			return 0, err
 		}
 		if err := c.insertRequests(ctx, n); err != nil {

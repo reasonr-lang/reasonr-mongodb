@@ -167,6 +167,27 @@ func (s *Store) Read(ctx context.Context, from port.Position, limit int) ([]port
 	return out, nil
 }
 
+// Trim deletes the outbox entries at positions up to upto written before
+// before, except the positions of dead letters (port.OutboxTrimmer). An
+// entry written before the field at existed is old enough.
+func (s *Store) Trim(ctx context.Context, upto port.Position, before time.Time) (int64, error) {
+	var dead []int64
+	if err := s.db.Collection("rt_dead_letters").Distinct(ctx, "position", bson.D{}).Decode(&dead); err != nil {
+		return 0, err
+	}
+	res, err := s.db.Collection("rt_outbox").DeleteMany(ctx, bson.D{
+		{Key: "_id", Value: bson.D{{Key: "$lte", Value: int64(upto)}, {Key: "$nin", Value: dead}}},
+		{Key: "$or", Value: bson.A{
+			bson.D{{Key: "at", Value: bson.D{{Key: "$lt", Value: before}}}},
+			bson.D{{Key: "at", Value: bson.D{{Key: "$exists", Value: false}}}},
+		}},
+	})
+	if err != nil {
+		return 0, err
+	}
+	return res.DeletedCount, nil
+}
+
 // Wait waits for an outbox entry after after (port.Outbox), polling
 // every 20 ms.
 func (s *Store) Wait(ctx context.Context, after port.Position) error {
