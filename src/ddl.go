@@ -67,7 +67,7 @@ func (s *Store) EnsureSchema(ctx context.Context, l *port.Layout, tenants []port
 	changed := last == nil || last.Hash != hash
 	if changed && last != nil && len(tenants) > 0 {
 		for i := range l.Tables {
-			if err := s.backfill(ctx, &l.Tables[i], tenants, rewrite); err != nil {
+			if _, err := s.backfill(ctx, &l.Tables[i], tenants, rewrite); err != nil {
 				return err
 			}
 		}
@@ -188,69 +188,109 @@ func createIndex(ctx context.Context, coll *mongo.Collection, name string, im mo
 
 // backfill recomputes the key fields of the tenants' documents with
 // rewrite: from the state by the schema (fields with previous names by was),
-// blind ones from the decrypted values.
-func (s *Store) backfill(ctx context.Context, t *port.Table, tenants []port.Tenant, rewrite port.Rewriter) error {
+// blind ones from the decrypted values. A page of documents at a time, by
+// _id, each changed one updated alone (compiler plan 0046): no lock is held
+// for long, and the collection is not read into memory. It returns the
+// documents updated.
+func (s *Store) backfill(ctx context.Context, t *port.Table, tenants []port.Tenant, rewrite port.Rewriter) (int64, error) {
 	names := make(bson.A, len(tenants))
 	for i, tn := range tenants {
 		names[i] = string(tn)
 	}
 	coll := s.db.Collection(collName(t))
-	cur, err := coll.Find(ctx, bson.D{{Key: "tenant", Value: bson.D{{Key: "$in", Value: names}}}})
-	if err != nil {
-		return err
-	}
-	type found struct {
-		tenant string
-		row    port.Row
-	}
-	var all []found
-	for cur.Next(ctx) {
-		r, err := row(t, cur.Current)
-		if err != nil {
-			cur.Close(ctx)
-			return err
+	var updated int64
+	var after any
+	for {
+		filter := bson.D{{Key: "tenant", Value: bson.D{{Key: "$in", Value: names}}}}
+		if after != nil {
+			filter = append(filter, bson.E{Key: "_id", Value: bson.D{{Key: "$gt", Value: after}}})
 		}
-		all = append(all, found{cur.Current.Lookup("tenant").StringValue(), r})
-	}
-	if err := cur.Close(ctx); err != nil {
-		return err
-	}
-	for _, f := range all {
-		out, changed, err := rewrite(ctx, port.Tenant(f.tenant), t, f.row)
+		cur, err := coll.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetLimit(backfillPage))
 		if err != nil {
-			return err
+			return updated, err
 		}
-		if !changed {
+		type found struct {
+			tenant string
+			row    port.Row
+		}
+		var page []found
+		for cur.Next(ctx) {
+			r, err := row(t, cur.Current)
+			if err != nil {
+				cur.Close(ctx)
+				return updated, err
+			}
+			page = append(page, found{cur.Current.Lookup("tenant").StringValue(), r})
+			after = cur.Current.Lookup("_id")
+		}
+		if err := cur.Close(ctx); err != nil {
+			return updated, err
+		}
+		for _, f := range page {
+			out, changed, err := rewrite(ctx, port.Tenant(f.tenant), t, f.row)
+			if err != nil {
+				return updated, err
+			}
+			if !changed {
+				continue
+			}
+			set, unset := bson.D{}, bson.D{}
+			for i, k := range t.Keys {
+				v, err := value(k.Kind, out.Keys[i])
+				if err != nil {
+					return updated, err
+				}
+				if v == nil {
+					unset = append(unset, bson.E{Key: k.Name, Value: ""})
+				} else {
+					set = append(set, bson.E{Key: k.Name, Value: v})
+				}
+			}
+			upd := bson.D{}
+			if len(set) > 0 {
+				upd = append(upd, bson.E{Key: "$set", Value: set})
+			}
+			if len(unset) > 0 {
+				upd = append(upd, bson.E{Key: "$unset", Value: unset})
+			}
+			id, err := value(t.ID, f.row.ID)
+			if err != nil {
+				return updated, err
+			}
+			if len(upd) > 0 {
+				if _, err := coll.UpdateOne(ctx, bson.D{{Key: "_id", Value: docID(port.Tenant(f.tenant), id)}}, upd); err != nil {
+					return updated, err
+				}
+				updated++
+			}
+		}
+		if len(page) < backfillPage {
+			return updated, nil
+		}
+	}
+}
+
+// backfillPage is the documents read at a time by backfill.
+const backfillPage = 1000
+
+// FinishKeys recomputes, after a rollout, the key fields of every
+// document (port.KeyFinisher, reasonrd migrate --finish, compiler plan
+// 0046): the previous release, running until the rollout ended, wrote
+// documents without the fields the new model's keys need.
+func (s *Store) FinishKeys(ctx context.Context, l *port.Layout, tenants []port.Tenant, rewrite port.Rewriter) (int64, error) {
+	var total int64
+	if len(tenants) == 0 {
+		return 0, nil
+	}
+	for i := range l.Tables {
+		if len(l.Tables[i].Keys) == 0 {
 			continue
 		}
-		set, unset := bson.D{}, bson.D{}
-		for i, k := range t.Keys {
-			v, err := value(k.Kind, out.Keys[i])
-			if err != nil {
-				return err
-			}
-			if v == nil {
-				unset = append(unset, bson.E{Key: k.Name, Value: ""})
-			} else {
-				set = append(set, bson.E{Key: k.Name, Value: v})
-			}
-		}
-		upd := bson.D{}
-		if len(set) > 0 {
-			upd = append(upd, bson.E{Key: "$set", Value: set})
-		}
-		if len(unset) > 0 {
-			upd = append(upd, bson.E{Key: "$unset", Value: unset})
-		}
-		id, err := value(t.ID, f.row.ID)
+		n, err := s.backfill(ctx, &l.Tables[i], tenants, rewrite)
+		total += n
 		if err != nil {
-			return err
-		}
-		if len(upd) > 0 {
-			if _, err := coll.UpdateOne(ctx, bson.D{{Key: "_id", Value: docID(port.Tenant(f.tenant), id)}}, upd); err != nil {
-				return err
-			}
+			return total, fmt.Errorf("mongodb: finishing the keys of %s: %w", l.Tables[i].Type, err)
 		}
 	}
-	return nil
+	return total, nil
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
@@ -150,4 +151,50 @@ func TestUniqueDuplicates(t *testing.T) {
 	if !errors.As(err, &se) || !strings.Contains(err.Error(), "(2 records)") {
 		t.Fatalf("want an error with the repeats: %v", err)
 	}
+}
+
+// TestFinishKeys: a key field the previous release, running during the
+// rollout, did not write is computed again for every document after it
+// (reasonrd migrate --finish, compiler plan 0046), a page at a time;
+// documents whose keys hold already are not written.
+func TestFinishKeys(t *testing.T) {
+	ctx := context.Background()
+	s := laid(t)
+	if _, err := s.Commit(ctx, porttest.T1, write(order(1, 0, "A"), order(2, 0, "B"))); err != nil {
+		t.Fatal(err)
+	}
+	col := porttest.Orders.Keys[6].Name
+	coll := s.db.Collection(collName(porttest.Orders))
+	byID := func(n byte) bson.D { return bson.D{{Key: "id", Value: mustValue(t, porttest.Orders.ID, [16]byte{n})}} }
+	if _, err := coll.UpdateOne(ctx, byID(1), bson.D{{Key: "$set", Value: bson.D{{Key: col, Value: mustValue(t, porttest.Orders.Keys[6].Kind, []byte("K1"))}}}}); err != nil {
+		t.Fatal(err)
+	}
+	// The previous release writes a document without the key.
+	if _, err := coll.UpdateOne(ctx, byID(2), bson.D{{Key: "$unset", Value: bson.D{{Key: col, Value: ""}}}}); err != nil {
+		t.Fatal(err)
+	}
+	fill := func(_ context.Context, _ port.Tenant, _ *port.Table, r port.Row) (port.Row, bool, error) {
+		want := fmt.Sprintf("K%d", r.ID.([16]byte)[0])
+		if k, _ := r.Keys[6].([]byte); string(k) == want {
+			return r, false, nil
+		}
+		r.Keys[6] = []byte(want)
+		return r, true, nil
+	}
+	n, err := s.FinishKeys(ctx, porttest.Layout(), []port.Tenant{porttest.T1}, fill)
+	if err != nil || n != 1 {
+		t.Fatalf("finish: %d documents, %v", n, err)
+	}
+	if c, err := coll.CountDocuments(ctx, bson.D{{Key: col, Value: bson.D{{Key: "$exists", Value: true}}}}); err != nil || c != 2 {
+		t.Fatalf("documents with the key: %d %v", c, err)
+	}
+}
+
+func mustValue(t *testing.T, kind port.ColumnKind, v any) any {
+	t.Helper()
+	out, err := value(kind, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
