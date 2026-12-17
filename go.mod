@@ -3,7 +3,7 @@ module github.com/tycheg/reasonr-mongodb
 go 1.27.4
 
 require (
-	github.com/tycheg/reasonr-engine/port v0.7.8
+	github.com/tycheg/reasonr-engine/port v0.7.9
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 )
 
