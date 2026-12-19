@@ -39,6 +39,7 @@ func (s *Store) ReadEvents(ctx context.Context, after, upto port.Position, limit
 		Name   string    `bson:"name"`
 		Args   string    `bson:"args"`
 		At     time.Time `bson:"at"`
+		By     string    `bson:"by"`
 	}
 	if err := cur.All(ctx, &docs); err != nil {
 		return nil, err
@@ -46,7 +47,7 @@ func (s *Store) ReadEvents(ctx context.Context, after, upto port.Position, limit
 	out := make([]port.EventRecord, len(docs))
 	for i, d := range docs {
 		out[i] = port.EventRecord{Tenant: port.Tenant(d.Tenant), Position: port.Position(d.ID.P), Seq: d.ID.S,
-			Type: d.Type, Name: d.Name, ID: []byte(d.EntID), At: d.At.UTC(), Args: []byte(d.Args)}
+			Type: d.Type, Name: d.Name, ID: []byte(d.EntID), At: d.At.UTC(), Args: []byte(d.Args), By: d.By}
 	}
 	return out, nil
 }
