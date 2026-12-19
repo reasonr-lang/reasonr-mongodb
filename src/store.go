@@ -83,7 +83,7 @@ func (s *Store) Database() *mongo.Database { return s.db }
 // included; bytes compare for equality only.
 func (s *Store) Capabilities() port.Capabilities {
 	return port.Capabilities{Transactions: true, Unique: true, Conds: port.AllConds | port.TextConds, SortDesc: true, Pages: true, Scan: true, Personal: true,
-		OpaqueBytes: true}
+		OpaqueBytes: true, Increments: true}
 }
 
 // collName: e_ for entities and actors, p_ for projections; the type name in snake_case.
