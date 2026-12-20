@@ -40,6 +40,7 @@ func (s *Store) ReadEvents(ctx context.Context, after, upto port.Position, limit
 		Args   string    `bson:"args"`
 		At     time.Time `bson:"at"`
 		By     string    `bson:"by"`
+		Sealed string    `bson:"sealed"`
 	}
 	if err := cur.All(ctx, &docs); err != nil {
 		return nil, err
@@ -48,6 +49,9 @@ func (s *Store) ReadEvents(ctx context.Context, after, upto port.Position, limit
 	for i, d := range docs {
 		out[i] = port.EventRecord{Tenant: port.Tenant(d.Tenant), Position: port.Position(d.ID.P), Seq: d.ID.S,
 			Type: d.Type, Name: d.Name, ID: []byte(d.EntID), At: d.At.UTC(), Args: []byte(d.Args), By: d.By}
+		if d.Sealed != "" {
+			out[i].Sealed = []byte(d.Sealed) // the ciphertexts the bus carries to the framework's processes
+		}
 	}
 	return out, nil
 }
