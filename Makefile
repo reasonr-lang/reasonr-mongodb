@@ -3,7 +3,7 @@ GO ?= go
 # REASONR_TEST_MONGODB is set, otherwise they are skipped: make mongo-up, then
 # REASONR_TEST_MONGODB='mongodb://localhost:27018/?directConnection=true' make test
 
-.PHONY: all check fmt-check vet lint test test-race mongo-up mongo-down
+.PHONY: all check fmt-check vet lint test test-race mongo-up mongo-down api-diff
 
 all: check
 
@@ -31,3 +31,8 @@ mongo-up:
 
 mongo-down:
 	docker rm -f reasonr-mongo
+
+# The Go API changes since the last release (compiler plan 0056, F3): an
+# incompatible one fails unless a commit says why (Breaks-API: <why>).
+api-diff:
+	ci/api-diff.sh .

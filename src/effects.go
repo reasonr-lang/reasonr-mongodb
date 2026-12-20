@@ -274,6 +274,9 @@ func (s *Store) Append(ctx context.Context, events []port.EventRecord) error {
 		if len(e.Sealed) > 0 {
 			doc = append(doc, bson.E{Key: "sealed", Value: string(e.Sealed)})
 		}
+		if e.By != "" {
+			doc = append(doc, bson.E{Key: "by", Value: e.By}) // who made the unit (compiler plan 0049)
+		}
 		docs = append(docs, doc)
 	}
 	if len(docs) == 0 {

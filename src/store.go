@@ -21,12 +21,14 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 
 	"github.com/tycheg/reasonr-engine/port"
 )
@@ -41,6 +43,7 @@ type Store struct {
 
 var (
 	_ port.RowStore         = (*Store)(nil)
+	_ port.RowBatchReader   = (*Store)(nil)
 	_ port.AsyncProjections = (*Store)(nil)
 	_ port.TimerStore       = (*Store)(nil)
 	_ port.Outbox           = (*Store)(nil)
@@ -68,6 +71,9 @@ func New(client *mongo.Client, db string, opts Options) *Store {
 	return &Store{client: client, db: client.Database(db), log: log, own: opts.Own}
 }
 
+// Ping answers whether the primary can be reached now (port.Pinger).
+func (s *Store) Ping(ctx context.Context) error { return s.client.Ping(ctx, readpref.Primary()) }
+
 // Close disconnects the client if the store owns it.
 func (s *Store) Close() error {
 	if s.own {
@@ -83,7 +89,7 @@ func (s *Store) Database() *mongo.Database { return s.db }
 // included; bytes compare for equality only.
 func (s *Store) Capabilities() port.Capabilities {
 	return port.Capabilities{Transactions: true, Unique: true, Conds: port.AllConds | port.TextConds, SortDesc: true, Pages: true, Scan: true, Personal: true,
-		OpaqueBytes: true}
+		OpaqueBytes: true, Increments: true}
 }
 
 // collName: e_ for entities and actors, p_ for projections; the type name in snake_case.
@@ -261,6 +267,40 @@ func (s *Store) Load(ctx context.Context, tenant port.Tenant, t *port.Table, id 
 	}
 	r, err := row(t, raw)
 	return r, err == nil, err
+}
+
+// LoadRows loads rows by identifier, a query per thousand of them
+// (port.RowBatchReader, compiler plan 0056).
+func (s *Store) LoadRows(ctx context.Context, tenant port.Tenant, t *port.Table, ids []port.Scalar) ([]port.Row, error) {
+	var found []port.Row
+	for part := range slices.Chunk(ids, 1000) {
+		keys := make(bson.A, len(part))
+		for i, id := range part {
+			idv, err := value(t.ID, id)
+			if err != nil {
+				return nil, err
+			}
+			keys[i] = docID(tenant, idv)
+		}
+		cur, err := s.db.Collection(collName(t)).Find(ctx, bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: keys}}}})
+		if err != nil {
+			return nil, err
+		}
+		for cur.Next(ctx) {
+			r, err := row(t, cur.Current)
+			if err != nil {
+				cur.Close(ctx)
+				return nil, err
+			}
+			found = append(found, r)
+		}
+		err = cur.Err()
+		cur.Close(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return port.InOrder(found, ids), nil
 }
 
 // NextSequence allocates n sequence numbers (port.RowStore).

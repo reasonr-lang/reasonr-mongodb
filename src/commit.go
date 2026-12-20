@@ -110,6 +110,18 @@ func (c *committer) run(ctx context.Context) (port.Position, error) {
 				}
 				continue
 			}
+			if w.Ensure {
+				if err := c.ensure(ctx, w); err != nil {
+					return 0, err
+				}
+				continue
+			}
+			if len(w.Increments) > 0 {
+				if err := c.increment(ctx, w); err != nil {
+					return 0, err
+				}
+				continue
+			}
 			if err := c.write(ctx, w.Table, w.Row, w.Row.Version > 0, w.Row.Version, w.Row.Version+1); err != nil {
 				return 0, err
 			}

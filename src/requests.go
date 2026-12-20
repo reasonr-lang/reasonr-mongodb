@@ -23,9 +23,10 @@ type requestDoc struct {
 	Attempts int    `bson:"attempts"`
 	System   string `bson:"system"`
 	Request  string `bson:"request"`
-	Args     string `bson:"args"`   // without personal values
-	Sealed   string `bson:"sealed"` // their ciphertexts
-	Timer    []byte `bson:"timer"`  // the deadline timer; nil — none
+	Args     string `bson:"args"`            // without personal values
+	Sealed   string `bson:"sealed"`          // their ciphertexts
+	Timer    []byte `bson:"timer"`           // the deadline timer; nil — none
+	Trace    string `bson:"trace,omitempty"` // the traceparent of the call that sent it (compiler plan 0048)
 }
 
 func requestKey(tenant port.Tenant, key [16]byte) bson.D {
@@ -70,7 +71,7 @@ func (c *committer) insertRequests(ctx context.Context, pos int64) error {
 		d := bson.D{{Key: "_id", Value: requestKey(c.tenant, r.Key)}, {Key: "tenant", Value: string(c.tenant)},
 			{Key: "at", Value: c.u.Now.UnixNano()}, {Key: "next_at", Value: int64(0)}, {Key: "attempts", Value: 0},
 			{Key: "system", Value: r.System}, {Key: "request", Value: r.Request}, {Key: "args", Value: string(r.Args)},
-			{Key: "sealed", Value: string(r.Sealed)}, {Key: "timer", Value: timer}}
+			{Key: "sealed", Value: string(r.Sealed)}, {Key: "timer", Value: timer}, {Key: "trace", Value: r.Trace}}
 		fields := append(d[1:], bson.E{Key: "position", Value: pos}, bson.E{Key: "seq", Value: pos<<16 | int64(i)})
 		models[i] = mongo.NewUpdateOneModel().SetFilter(bson.D{d[0]}).SetUpsert(true).
 			SetUpdate(bson.D{{Key: "$setOnInsert", Value: fields}})
@@ -154,7 +155,7 @@ func (s *Store) LeaseRequests(ctx context.Context, now time.Time, limit int, ttl
 func (d *requestDoc) queued() port.QueuedRequest {
 	_, key := idParts(d.ID)
 	r := port.QueuedRequest{Tenant: port.Tenant(d.Tenant), Position: port.Position(d.Position), At: time.Unix(0, d.At).UTC(),
-		Attempts: d.Attempts, Request: port.RequestRecord{Key: key, System: d.System, Request: d.Request, Args: []byte(d.Args)}}
+		Attempts: d.Attempts, Request: port.RequestRecord{Key: key, System: d.System, Request: d.Request, Args: []byte(d.Args), Trace: d.Trace}}
 	if d.Sealed != "" {
 		r.Request.Sealed = []byte(d.Sealed)
 	}
