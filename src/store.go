@@ -27,6 +27,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/tycheg/reasonr-engine/port"
@@ -69,6 +70,9 @@ func New(client *mongo.Client, db string, opts Options) *Store {
 	}
 	return &Store{client: client, db: client.Database(db), log: log, own: opts.Own}
 }
+
+// Ping answers whether the primary can be reached now (port.Pinger).
+func (s *Store) Ping(ctx context.Context) error { return s.client.Ping(ctx, readpref.Primary()) }
 
 // Close disconnects the client if the store owns it.
 func (s *Store) Close() error {
