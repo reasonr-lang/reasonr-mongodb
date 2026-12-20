@@ -21,6 +21,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -41,6 +42,7 @@ type Store struct {
 
 var (
 	_ port.RowStore         = (*Store)(nil)
+	_ port.RowBatchReader   = (*Store)(nil)
 	_ port.AsyncProjections = (*Store)(nil)
 	_ port.TimerStore       = (*Store)(nil)
 	_ port.Outbox           = (*Store)(nil)
@@ -261,6 +263,40 @@ func (s *Store) Load(ctx context.Context, tenant port.Tenant, t *port.Table, id 
 	}
 	r, err := row(t, raw)
 	return r, err == nil, err
+}
+
+// LoadRows loads rows by identifier, a query per thousand of them
+// (port.RowBatchReader, compiler plan 0056).
+func (s *Store) LoadRows(ctx context.Context, tenant port.Tenant, t *port.Table, ids []port.Scalar) ([]port.Row, error) {
+	var found []port.Row
+	for part := range slices.Chunk(ids, 1000) {
+		keys := make(bson.A, len(part))
+		for i, id := range part {
+			idv, err := value(t.ID, id)
+			if err != nil {
+				return nil, err
+			}
+			keys[i] = docID(tenant, idv)
+		}
+		cur, err := s.db.Collection(collName(t)).Find(ctx, bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: keys}}}})
+		if err != nil {
+			return nil, err
+		}
+		for cur.Next(ctx) {
+			r, err := row(t, cur.Current)
+			if err != nil {
+				cur.Close(ctx)
+				return nil, err
+			}
+			found = append(found, r)
+		}
+		err = cur.Err()
+		cur.Close(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return port.InOrder(found, ids), nil
 }
 
 // NextSequence allocates n sequence numbers (port.RowStore).
