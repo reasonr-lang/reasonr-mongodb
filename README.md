@@ -2,10 +2,10 @@
 
 The ReasonR engine adapters on MongoDB: the main store, asynchronous projections, timers, the outbox, external requests waiting to be sent, idempotency keys, personal data keys, effect stream coordination, the event store, the forget log, feature flag rollout and the schema. A replica set is required: a unit of work commits in a transaction.
 
-The standard `reasonrd` distribution ([reasonr-engine](https://github.com/tycheg/reasonr-engine)) includes the adapters. A server of your own imports the package:
+The standard `reasonrd` distribution ([reasonr-engine](https://github.com/reasonr-lang/reasonr-engine)) includes the adapters. A server of your own imports the package:
 
 ```go
-import _ "github.com/tycheg/reasonr-mongodb/src" // stores: { type: mongodb }
+import _ "github.com/reasonr-lang/reasonr-mongodb/src" // stores: { type: mongodb }
 ```
 
 ## Contracts
