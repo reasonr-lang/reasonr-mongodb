@@ -1,11 +1,13 @@
 # ReasonR MongoDB adapters
 
+[![CI](https://github.com/reasonr-lang/reasonr-mongodb/actions/workflows/ci.yml/badge.svg)](https://github.com/reasonr-lang/reasonr-mongodb/actions/workflows/ci.yml) [![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Freasonr-lang%2Freasonr-site%2Fstatus%2Freasonr-mongodb%2Fcoverage.json)](https://reasonr.dev/status/) [![tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Freasonr-lang%2Freasonr-site%2Fstatus%2Freasonr-mongodb%2Ftests.json)](https://reasonr.dev/status/) [![release](https://img.shields.io/github/v/tag/reasonr-lang/reasonr-mongodb?filter=v*&label=release)](https://github.com/reasonr-lang/reasonr-mongodb/tags) [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) [![Go reference](https://pkg.go.dev/badge/github.com/reasonr-lang/reasonr-mongodb.svg)](https://pkg.go.dev/github.com/reasonr-lang/reasonr-mongodb)
+
 The ReasonR engine adapters on MongoDB: the main store, asynchronous projections, timers, the outbox, external requests waiting to be sent, idempotency keys, personal data keys, effect stream coordination, the event store, the forget log, feature flag rollout and the schema. A replica set is required: a unit of work commits in a transaction.
 
-The standard `reasonrd` distribution ([reasonr-engine](https://github.com/tycheg/reasonr-engine)) includes the adapters. A server of your own imports the package:
+The standard `reasonrd` distribution ([reasonr-engine](https://github.com/reasonr-lang/reasonr-engine)) includes the adapters. A server of your own imports the package:
 
 ```go
-import _ "github.com/tycheg/reasonr-mongodb/src" // stores: { type: mongodb }
+import _ "github.com/reasonr-lang/reasonr-mongodb/src" // stores: { type: mongodb }
 ```
 
 ## Contracts

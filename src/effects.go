@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -12,7 +13,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"github.com/tycheg/reasonr-engine/port"
+	"github.com/reasonr-lang/reasonr-engine/port"
 )
 
 type timerDoc struct {
@@ -320,6 +321,27 @@ func (s *Store) SetCursor(ctx context.Context, consumer string, pos port.Positio
 	_, err := s.db.Collection("rt_cursors").ReplaceOne(ctx, bson.D{{Key: "_id", Value: consumer}},
 		bson.D{{Key: "position", Value: int64(pos)}}, options.Replace().SetUpsert(true))
 	return err
+}
+
+// Cursors lists the cursors whose consumers begin with prefix (port.CursorLister).
+func (s *Store) Cursors(ctx context.Context, prefix string) (map[string]port.Position, error) {
+	cur, err := s.db.Collection("rt_cursors").Find(ctx, bson.D{{Key: "_id", Value: bson.D{{Key: "$regex", Value: "^" + regexp.QuoteMeta(prefix)}}}})
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	out := map[string]port.Position{}
+	for cur.Next(ctx) {
+		var doc struct {
+			ID       string `bson:"_id"`
+			Position int64  `bson:"position"`
+		}
+		if err := cur.Decode(&doc); err != nil {
+			return nil, err
+		}
+		out[doc.ID] = port.Position(doc.Position)
+	}
+	return out, cur.Err()
 }
 
 func (s *Store) Acquire(ctx context.Context, name, holder string, now time.Time, ttl time.Duration) (bool, error) {
